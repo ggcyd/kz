@@ -136,9 +136,9 @@ button:disabled{background:#91d5ff}
   </div>
   <div class="card">
     <h2>OAuth 网盘网页授权</h2>
-    <div style="font-size:12px;color:#666;margin-bottom:8px">无需桌面客户端。填写 Rclone 后端名（Google Drive 为 drive，pCloud 为 pcloud），网页会调用云端授权、接收回调并加密保存配置。OAuth 配置最多 5 个槽位；授权令牌会短暂出现在 Actions 运行日志中，网页会在保存后删除运行记录，请勿分享日志。</div>
+    <div style="font-size:12px;color:#666;margin-bottom:8px">无需桌面客户端。这里不限于两种：填写 Rclone 后端名即可，例如 Google Drive=drive、pCloud=pcloud、Dropbox=dropbox、OneDrive=onedrive、Box=box。仅支持 Rclone `authorize` 的 OAuth 后端；WebDAV、S3、FTP/SFTP 等非 OAuth 后端需使用对应的网页配置或 Rclone 配置段。授权后网页会加密保存配置。OAuth 配置最多 5 个槽位；令牌会短暂出现在 Actions 运行日志中，网页保存后会删除运行记录，请勿分享日志。</div>
     <label for="oauthProvider">Rclone 后端名</label>
-    <input id="oauthProvider" value="drive" autocomplete="off" placeholder="如 drive、pcloud、dropbox">
+    <input id="oauthProvider" value="drive" autocomplete="off" placeholder="如 drive、pcloud、dropbox、onedrive、box">
     <div id="oauthPcloudHostBox" style="display:none">
       <label for="oauthPcloudHost">pCloud 区域</label>
       <select id="oauthPcloudHost"><option value="api.pcloud.com">全球区 (api.pcloud.com)</option><option value="eapi.pcloud.com">欧盟区 (eapi.pcloud.com)</option></select>
