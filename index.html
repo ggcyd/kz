@@ -77,8 +77,9 @@ button:disabled{background:#91d5ff}
         <option value="">历史检索记录</option>
       </select>
     </div>
+    <input id="scanLabel" maxlength="80" autocomplete="off" placeholder="检索备注（可选，如：课程资料、电视剧更新）">
     <div class="row" style="justify-content:space-between;margin:6px 0 10px">
-      <label class="rg" style="margin:0"><input id="clearScanHistoryOnClose" type="checkbox">关闭网页时清除记录</label>
+      <label class="rg" style="margin:0"><input id="clearScanHistoryOnClose" type="checkbox">关闭网页时清除记录（默认保留，最多 10 条）</label>
       <div><button type="button" class="sm del" onclick="deleteSelectedScanHistory()">删除选中</button><button type="button" class="sm del" onclick="clearScanHistory()">清空全部</button></div>
     </div>
     <div class="row">
@@ -591,8 +592,8 @@ function renderScanHistory(){
   if(!history)return;
   const selected=viewedScanHistoryId||select.value;
   select.innerHTML='<option value="">历史检索记录 ('+history.length+')</option>'+history.map(x=>{
-    const shortUrl=x.url.length>36?x.url.slice(0,33)+"...":x.url;
-    return '<option value="'+esc(x.id)+'">'+esc(x.time||"")+' · '+esc(shortUrl)+'</option>';
+    const shortUrl=x.url.length>36?x.url.slice(0,33)+"...":x.url,label=(x.label||"").trim()||shortUrl;
+    return '<option value="'+esc(x.id)+'" title="'+esc(x.url)+'">'+esc(x.time||"")+' · '+esc(label)+'</option>';
   }).join("");
   select.value=history.some(x=>x.id===selected)?selected:"";
 }
@@ -607,7 +608,7 @@ function rememberScan(sc){
   if(hiddenId===id)return;
   if(hiddenId)localStorage.removeItem(SCAN_HISTORY_HIDDEN_KEY);
   if(history.some(x=>x.id===id))return;
-  history.unshift({id,url:sc.url,time:nowStr(),files:Array.isArray(sc.files)?sc.files:[]});
+  history.unshift({id,url:sc.url,label:typeof sc.label==="string"?sc.label.trim().slice(0,80):"",time:nowStr(),files:Array.isArray(sc.files)?sc.files:[]});
   try{localStorage.setItem(SCAN_HISTORY_KEY,JSON.stringify(history.slice(0,MAX_SCAN_HISTORY)));}
   catch(e){document.getElementById("scanHistorySelect").title="保存检索记录失败："+(e instanceof Error?e.message:String(e));return;}
   viewedScanHistoryId=id;
@@ -616,7 +617,7 @@ function rememberScan(sc){
 function showScanHistory(id){
   const history=readScanHistory();if(!history)return;
   const record=history.find(x=>x.id===id);if(!record)return;
-  viewedScanHistoryId=id;document.getElementById("url").value=record.url;
+  viewedScanHistoryId=id;document.getElementById("url").value=record.url;document.getElementById("scanLabel").value=record.label||"";
   document.getElementById("scanHistorySelect").value=id;
   document.getElementById("fileBox").dataset.rendered="";renderScan();
 }
@@ -691,12 +692,12 @@ async function copyScanResults(){
   alert("已复制 "+scan.files.length+" 条文件路径。");
 }
 async function scanFiles(){
-  const u=document.getElementById("url").value.trim(),c=document.getElementById("code").value.trim(),fb=document.getElementById("fileBox");
+  const u=document.getElementById("url").value.trim(),c=document.getElementById("code").value.trim(),label=document.getElementById("scanLabel").value.trim().slice(0,80),fb=document.getElementById("fileBox");
   if(!u)return alert("请先填写链接");
   await loadData(true);
   if(curData.scan?.status==="pending")return alert("已有检索正在处理中，请稍后再试");
   selectedDirs.clear();viewedScanHistoryId="";fb.dataset.rendered="";fb.style.display="block";stripDepth=0;
-  const request={request_id:crypto.randomUUID(),status:"pending",url:u,code:c,files:[],msg:""};
+  const request={request_id:crypto.randomUUID(),status:"pending",url:u,label,code:c,files:[],msg:""};
   curData.scan=request;renderScan();
   try{await requestAux("scan.json",request,"scan-files","request source scan");}
   catch(e){curData.scan=await markAuxError("scan.json",request,e,"mark scan request failed");renderScan();alert(curData.scan.msg);}
