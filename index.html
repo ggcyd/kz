@@ -113,6 +113,8 @@ button:disabled{background:#91d5ff}
     </div>
     <button type="button" id="subBtn" onclick="add()">立即开始转存任务</button>
   </div>
+  <div class="card"><h2>定时追更列表</h2><div id="sl">加载中</div></div>
+  <div class="card"><h2>任务队列 <button type="button" class="sm del" onclick="clearDone()">清理已完成</button></h2><div id="tl">加载中</div></div>
   <div class="card">
     <h2>WebDAV 网页配置</h2>
     <div style="font-size:12px;color:#666;margin-bottom:8px">在网页填写服务器和凭据后，会加密保存到对应的 GitHub Actions Secret；原有 RCLONE_CONF_DATA 不会被覆盖。最多配置 5 个槽位。凭据不会保存在浏览器或 data.json 中。Token 需要 Actions 读写权限。</div>
@@ -132,8 +134,33 @@ button:disabled{background:#91d5ff}
     <div class="row"><button type="button" id="saveWebdavBtn" onclick="saveWebdav()">🔐 加密保存并刷新网盘列表</button><button type="button" id="deleteWebdavBtn" class="del" onclick="deleteWebdav()">删除槽位</button></div>
     <div id="webdavStatus" role="status" style="font-size:12px;margin-top:8px"></div>
   </div>
-  <div class="card"><h2>定时追更列表</h2><div id="sl">加载中</div></div>
-  <div class="card"><h2>任务队列 <button type="button" class="sm del" onclick="clearDone()">清理已完成</button></h2><div id="tl">加载中</div></div>
+  <div class="card">
+    <h2>OAuth 网盘网页授权</h2>
+    <div style="font-size:12px;color:#666;margin-bottom:8px">无需桌面客户端。填写 Rclone 后端名（Google Drive 为 drive，pCloud 为 pcloud），网页会调用云端授权、接收回调并加密保存配置。OAuth 配置最多 5 个槽位；授权令牌会短暂出现在 Actions 运行日志中，网页会在保存后删除运行记录，请勿分享日志。</div>
+    <label for="oauthProvider">Rclone 后端名</label>
+    <input id="oauthProvider" value="drive" autocomplete="off" placeholder="如 drive、pcloud、dropbox">
+    <div id="oauthPcloudHostBox" style="display:none">
+      <label for="oauthPcloudHost">pCloud 区域</label>
+      <select id="oauthPcloudHost"><option value="api.pcloud.com">全球区 (api.pcloud.com)</option><option value="eapi.pcloud.com">欧盟区 (eapi.pcloud.com)</option></select>
+    </div>
+    <div class="row">
+      <input id="oauthRemoteName" autocomplete="off" placeholder="配置名称，如 gdrive">
+      <select id="oauthSlot" aria-label="OAuth 配置槽位">
+        <option value="1">OAuth 槽位 1</option><option value="2">OAuth 槽位 2</option><option value="3">OAuth 槽位 3</option><option value="4">OAuth 槽位 4</option><option value="5">OAuth 槽位 5</option>
+      </select>
+    </div>
+    <button type="button" id="startOAuthBtn" onclick="startOAuthAuthorization()">🔗 获取官方授权链接</button>
+    <div id="oauthLinkBox" style="display:none;margin:8px 0;padding:8px;background:#f0f7ff;border-radius:6px">
+      <a id="oauthLink" target="_blank" rel="noopener noreferrer">打开官方登录页面</a>
+      <div style="font-size:12px;color:#666;margin-top:5px">授权成功后，复制浏览器地址栏中跳出的完整 127.0.0.1 回调网址，粘贴到下方。</div>
+    </div>
+    <input id="oauthCallback" type="url" autocomplete="off" placeholder="粘贴完整 http://127.0.0.1:53682/... 回调网址">
+    <div class="row">
+      <button type="button" id="finishOAuthBtn" onclick="finishOAuthAuthorization()">🔐 转换并加密保存</button>
+      <button type="button" id="deleteOAuthBtn" class="del" onclick="deleteOAuthSlot()">删除选中槽位</button>
+    </div>
+    <div id="oauthStatus" role="status" style="font-size:12px;margin-top:8px"></div>
+  </div>
 </div>
 <script type="importmap">
 {"imports":{"libsodium-sumo":"./vendor/libsodium/libsodium-sumo.mjs"}}
@@ -144,8 +171,8 @@ window.githubSecretCrypto = sodium;
 window.githubSecretCryptoReady = sodium.ready;
 </script>
 <script>
-let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,viewedScanHistoryId="",dataLoaded=false;
-const SCAN_HISTORY_KEY="ct_scan_history",SCAN_HISTORY_HIDDEN_KEY="ct_scan_history_hidden",MAX_SCAN_HISTORY=10;
+let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,viewedScanHistoryId="",dataLoaded=false,oauthPending=null;
+const SCAN_HISTORY_KEY="ct_scan_history",SCAN_HISTORY_HIDDEN_KEY="ct_scan_history_hidden",OAUTH_SLOT_NAMES_KEY="ct_oauth_slot_names",MAX_SCAN_HISTORY=10;
 const esc=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const tm=()=>{const show=document.querySelectorAll("input[name=m]")[1].checked;document.getElementById("so").style.display=show?"block":"none";document.getElementById("syncHint").style.display=show?"block":"none";updateScopePickerVisibility();};
 const tp=()=>document.getElementById("sub").style.display=document.querySelectorAll("input[name=pm]")[1].checked?"block":"none";
@@ -165,7 +192,7 @@ async function ghApi(path,opt={}){
 }
 function apiErrorText(action,status){
   if(status===401)return action+"失败（HTTP 401）：Token 无效或已过期，请重新生成并登录。";
-  if(status===403)return action+"失败（HTTP 403）：Token 没有访问权限；请确认 Token 已授权该仓库。读取需 Contents 读取权限，保存需 Contents 读写权限，管理 WebDAV Secret 需 Actions 读写权限，启动任务需 Actions 写入权限。";
+  if(status===403)return action+"失败（HTTP 403）：Token 没有访问权限；请确认 Token 已授权该仓库。读取/保存数据需 Contents 读写权限，OAuth/WebDAV Secret 和授权日志需 Actions 读写权限。";
   if(status===404)return action+"失败（HTTP 404）：请检查用户名、仓库名和 Token 是否已授权该私有仓库；读取数据文件时也请确认 data.json 位于仓库根目录。当前配置："+cfg.u+"/"+cfg.r+"。";
   return action+"失败（HTTP "+status+"）。";
 }
@@ -180,6 +207,19 @@ async function rcloneObscure(password){
   const combined=new Uint8Array(iv.length+encrypted.length);combined.set(iv);combined.set(encrypted,iv.length);
   let binary="";for(const byte of combined)binary+=String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+async function saveEncryptedActionSecret(secretName,value){
+  if(!/^[A-Z0-9_]+$/.test(secretName))throw new Error("无效的 Secret 名称。");
+  const sodium=window.githubSecretCrypto;await window.githubSecretCryptoReady;
+  if(!sodium)throw new Error("加密组件未能加载，请刷新页面后重试。");
+  const publicKeyResponse=await ghApi("/actions/secrets/public-key");
+  if(!publicKeyResponse.ok)throw new Error(apiErrorText("读取仓库 Secret 公钥",publicKeyResponse.status));
+  const publicKey=await publicKeyResponse.json();
+  const key=sodium.from_base64(publicKey.key,sodium.base64_variants.ORIGINAL);
+  const ciphertext=sodium.crypto_box_seal(sodium.from_string(value),key);
+  const encryptedValue=sodium.to_base64(ciphertext,sodium.base64_variants.ORIGINAL);
+  const saved=await ghApi("/actions/secrets/"+secretName,{method:"PUT",body:JSON.stringify({encrypted_value:encryptedValue,key_id:publicKey.key_id})});
+  if(!saved.ok)throw new Error(apiErrorText("保存 Secret",saved.status));
 }
 function selectedWebdavSlot(){return document.getElementById("webdavSlot").value;}
 function loadWebdavSlotName(){
@@ -214,17 +254,8 @@ async function saveWebdav(){
     let config="["+name+"]\ntype = webdav\nurl = "+endpoint.href+"\nvendor = "+vendor+"\n";
     if(bearer)config+="bearer_token = "+bearer+"\n";
     else config+="user = "+user+"\npass = "+await rcloneObscure(password)+"\n";
-    const sodium=window.githubSecretCrypto;await window.githubSecretCryptoReady;
-    if(!sodium)throw new Error("加密组件未能加载，请刷新页面后重试。");
-    const publicKeyResponse=await ghApi("/actions/secrets/public-key");
-    if(!publicKeyResponse.ok)throw new Error(apiErrorText("读取仓库 Secret 公钥",publicKeyResponse.status));
-    const publicKey=await publicKeyResponse.json();
-    const key=sodium.from_base64(publicKey.key,sodium.base64_variants.ORIGINAL);
-    const ciphertext=sodium.crypto_box_seal(sodium.from_string(config),key);
-    const encryptedValue=sodium.to_base64(ciphertext,sodium.base64_variants.ORIGINAL);
     const secretName="RCLONE_WEBDAV_"+slot;
-    const saved=await ghApi("/actions/secrets/"+secretName,{method:"PUT",body:JSON.stringify({encrypted_value:encryptedValue,key_id:publicKey.key_id})});
-    if(!saved.ok)throw new Error(apiErrorText("保存 WebDAV Secret",saved.status));
+    await saveEncryptedActionSecret(secretName,config);
     document.getElementById("webdavPass").value="";document.getElementById("webdavBearer").value="";
     slotNames[slot]=name;localStorage.setItem(remoteNameKey,JSON.stringify(slotNames));
     const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
@@ -247,6 +278,161 @@ async function deleteWebdav(){
     document.getElementById("webdavName").value="";document.getElementById("webdavPass").value="";document.getElementById("webdavBearer").value="";
     webdavStatus("已删除槽位 "+slot+"，云端正在刷新网盘列表。");
   }catch(e){webdavStatus(e instanceof Error?e.message:String(e),true);}
+  finally{button.disabled=false;}
+}
+function oauthStatus(message,isError=false){
+  const el=document.getElementById("oauthStatus");el.innerText=message;el.style.color=isError?"#ff4d4f":"#389e0d";
+}
+function readOAuthSlotNames(){
+  const names=JSON.parse(localStorage.getItem(OAUTH_SLOT_NAMES_KEY)||"{}");
+  if(!names||typeof names!=="object"||Array.isArray(names))throw new Error("OAuth 槽位记录格式无效。");
+  return names;
+}
+function renderOAuthSlots(){
+  const select=document.getElementById("oauthSlot");let names;
+  try{names=readOAuthSlotNames();}
+  catch(e){oauthStatus(e.message,true);return;}
+  const selected=select.value||"1";
+  select.innerHTML=[1,2,3,4,5].map(slot=>'<option value="'+slot+'">OAuth 槽位 '+slot+(names[slot]?" · "+esc(names[slot]):"")+'</option>').join("");
+  select.value=selected;
+  loadOAuthSlotName();
+}
+function loadOAuthSlotName(clearEmpty=false){
+  try{
+    const name=readOAuthSlotNames()[document.getElementById("oauthSlot").value];
+    if(name||clearEmpty)document.getElementById("oauthRemoteName").value=name||"";
+  }catch(e){oauthStatus(e.message,true);}
+}
+const waitMs=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function dispatchOAuthStep(step,pending,callbackUrl=""){
+  const requestId=step==="1_get_url"?pending.requestId:pending.requestId+"-convert",startedAt=Date.now();
+  const inputs={step,provider:pending.provider,remote_name:pending.remoteName,request_id:requestId};
+  if(callbackUrl)inputs.callback_url=callbackUrl;
+  const dispatch=await ghApi("/actions/workflows/auth.yml/dispatches",{method:"POST",body:JSON.stringify({ref:"main",inputs})});
+  if(!dispatch.ok)throw new Error(apiErrorText("启动 OAuth 授权",dispatch.status));
+  const deadline=Date.now()+240000;let run=null,lastStatus=0;
+  while(Date.now()<deadline){
+    if(Date.now()-lastStatus>=10000){
+      oauthStatus("正在等待 GitHub Actions 完成云端授权（"+Math.floor((Date.now()-startedAt)/1000)+" 秒）……");
+      lastStatus=Date.now();
+    }
+    const runsResponse=await ghApi("/actions/workflows/auth.yml/runs?event=workflow_dispatch&branch=main&per_page=20");
+    if(!runsResponse.ok)throw new Error(apiErrorText("读取 OAuth 运行状态",runsResponse.status));
+    const runs=(await runsResponse.json()).workflow_runs||[];
+    run=runs.find(item=>[item.display_title,item.run_name].some(title=>typeof title==="string"&&title.includes(requestId)));
+    if(run?.status==="completed"){
+      const jobsResponse=await ghApi("/actions/runs/"+run.id+"/jobs?per_page=10");
+      if(!jobsResponse.ok)throw new Error(apiErrorText("读取 OAuth 工作任务",jobsResponse.status));
+      const jobs=(await jobsResponse.json()).jobs||[];
+      if(!jobs.length)throw new Error("OAuth 工作流已结束，但没有可读取的任务日志。");
+      const stepPrefix=step==="1_get_url"?"第1步":"第2步",actionStep=(jobs[0].steps||[]).find(item=>item.name.includes(stepPrefix));
+      if(!actionStep)throw new Error("OAuth 工作流中没有找到对应步骤日志。");
+      let logsResponse;
+      try{logsResponse=await ghApi("/actions/jobs/"+jobs[0].id+"/steps/"+actionStep.number+"/logs",{headers:{Accept:"text/plain"}});}
+      catch(e){throw new Error("浏览器无法读取 Actions 运行日志，请确认 Token 有 Actions 读写权限。"+(run.html_url?"运行记录："+run.html_url:""));}
+      if(!logsResponse.ok)throw new Error(apiErrorText("读取 OAuth 转换结果",logsResponse.status));
+      const logs=await logsResponse.text();
+      if(run.conclusion!=="success"){
+        const cleaned=await deleteOAuthRun(run.id);
+        throw new Error("OAuth 工作流执行失败。"+(cleaned?"失败运行日志已清理。":run.html_url?"请检查并删除运行记录："+run.html_url:""));
+      }
+      return {logs,runId:run.id,runUrl:run.html_url};
+    }
+    if(!run&&Date.now()-startedAt>45000)throw new Error("找不到本次 OAuth 工作流。请确认 Actions 已启用，且 Token 有 Actions 读写权限。");
+    await waitMs(2500);
+  }
+  throw new Error("等待 OAuth 工作流超时。请检查 Actions 队列后重试。");
+}
+function cleanActionLogs(logs){return logs.replace(/\u001b\[[0-9;]*m/g,"");}
+function extractOAuthUrl(logs){
+  const lines=cleanActionLogs(logs).split(/\r?\n/),marker=lines.findIndex(line=>line.includes("请复制下方真实官方网址"));
+  const url=lines.slice(marker+1,marker+10).map(line=>line.match(/https:\/\/[^\s]+/)?.[0]).find(Boolean);
+  if(marker<0||!url)throw new Error("没有从授权运行日志中找到官方登录链接。请确认该后端支持 rclone authorize。");
+  return url;
+}
+function extractOAuthToken(logs){
+  const lines=cleanActionLogs(logs).split(/\r?\n/),marker=lines.findIndex(line=>line.includes("请复制下方配置填入 RCLONE_CONF_DATA"));
+  if(marker<0)throw new Error("转换已完成，但日志中没有找到 Token 配置标记。");
+  for(const line of lines.slice(marker+1)){
+    const position=line.indexOf("token = ");if(position<0)continue;
+    const token=line.slice(position+"token = ".length).trim();
+    try{JSON.parse(token);return token;}catch(e){}
+  }
+  throw new Error("转换已完成，但日志中没有找到有效的 Token 配置。");
+}
+async function deleteOAuthRun(runId){
+  try{
+    const response=await ghApi("/actions/runs/"+runId,{method:"DELETE"});
+    return response.ok||response.status===404;
+  }catch(e){return false;}
+}
+function validateOAuthCallback(value){
+  let url;
+  try{url=new URL(value);}catch(e){throw new Error("请粘贴完整的浏览器回调网址。");}
+  const states=url.searchParams.getAll("state"),hasAuthResult=["code","oauth_token","error"].some(key=>url.searchParams.has(key));
+  if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.port!=="53682"||url.username||url.password||url.hash||states.length!==1||!states[0]||!hasAuthResult){
+    throw new Error("回调网址必须是 rclone 显示的 127.0.0.1:53682 地址，并包含 state 和授权结果参数。");
+  }
+  return url.href;
+}
+async function startOAuthAuthorization(){
+  const button=document.getElementById("startOAuthBtn"),provider=document.getElementById("oauthProvider").value.trim(),remoteName=document.getElementById("oauthRemoteName").value.trim(),slot=document.getElementById("oauthSlot").value;
+  if(!dataLoaded)return oauthStatus("请等待仓库数据读取成功后再授权。",true);
+  if(!/^[a-z0-9][a-z0-9_-]*$/.test(provider))return oauthStatus("Rclone 后端名只能包含小写字母、数字、下划线和连字符。",true);
+  if(!/^[a-zA-Z0-9_-]{1,64}$/.test(remoteName))return oauthStatus("配置名称只能包含 1-64 位英文字母、数字、下划线和连字符。",true);
+  let names;
+  try{names=readOAuthSlotNames();}catch(e){return oauthStatus(e.message,true);}
+  if(curData.remotes.includes(remoteName)&&names[slot]!==remoteName)return oauthStatus("此配置名已被其他网盘占用，请换一个名称或选择原 OAuth 槽位。",true);
+  oauthPending={requestId:crypto.randomUUID(),provider,remoteName,slot};
+  document.getElementById("oauthCallback").value="";
+  document.getElementById("oauthLinkBox").style.display="none";
+  button.disabled=true;oauthStatus("正在云端启动授权，请稍候……");
+  try{
+    const result=await dispatchOAuthStep("1_get_url",oauthPending),url=extractOAuthUrl(result.logs),cleaned=await deleteOAuthRun(result.runId);
+    const link=document.getElementById("oauthLink");link.href=url;document.getElementById("oauthLinkBox").style.display="block";
+    oauthStatus("授权链接已就绪。完成登录后粘贴浏览器跳转出的回调网址。"+(cleaned?"":" 临时运行记录未能自动清理，请勿分享日志。"),!cleaned);
+  }catch(e){oauthPending=null;oauthStatus(e instanceof Error?e.message:String(e),true);}
+  finally{button.disabled=false;}
+}
+async function finishOAuthAuthorization(){
+  const button=document.getElementById("finishOAuthBtn"),callback=document.getElementById("oauthCallback").value.trim();
+  if(!oauthPending)return oauthStatus("请先点击“获取官方授权链接”并完成登录。",true);
+  let callbackUrl;
+  try{callbackUrl=validateOAuthCallback(callback);}catch(e){return oauthStatus(e.message,true);}
+  button.disabled=true;oauthStatus("正在转换回调并读取 Token……");
+  try{
+    if(!oauthPending.token){
+      const result=await dispatchOAuthStep("2_convert_token",oauthPending,callbackUrl);
+      oauthPending.token=extractOAuthToken(result.logs);oauthPending.runId=result.runId;
+      document.getElementById("oauthCallback").value="";
+    }
+    const pcloudHost=document.getElementById("oauthPcloudHost").value,config="["+oauthPending.remoteName+"]\ntype = "+oauthPending.provider+"\n"+(oauthPending.provider==="pcloud"?"hostname = "+pcloudHost+"\n":"")+"token = "+oauthPending.token+"\n";
+    const slot=oauthPending.slot,remoteName=oauthPending.remoteName;
+    await saveEncryptedActionSecret("RCLONE_OAUTH_"+slot,config);
+    const cleaned=oauthPending.runId?await deleteOAuthRun(oauthPending.runId):true;
+    const names=readOAuthSlotNames();names[slot]=remoteName;localStorage.setItem(OAUTH_SLOT_NAMES_KEY,JSON.stringify(names));
+    renderOAuthSlots();oauthPending=null;document.getElementById("oauthCallback").value="";
+    const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
+    if(!dispatch.ok){oauthStatus("OAuth 配置已加密保存，但刷新网盘列表失败（HTTP "+dispatch.status+"）。后台下次运行时会加载它。"+(cleaned?"":" OAuth 日志未能自动清理，请勿分享运行记录。"),true);return;}
+    oauthStatus("授权成功，配置已加密保存到 OAuth 槽位 "+slot+"。云端正在刷新网盘列表。"+(cleaned?"":" OAuth 日志未能自动清理，请勿分享运行记录。"),!cleaned);
+  }catch(e){oauthStatus(e instanceof Error?e.message:String(e),true);}
+  finally{button.disabled=false;}
+}
+async function deleteOAuthSlot(){
+  const slot=document.getElementById("oauthSlot").value,button=document.getElementById("deleteOAuthBtn");
+  let names;
+  try{names=readOAuthSlotNames();}catch(e){return oauthStatus(e.message,true);}
+  if(!confirm("确定删除 OAuth 槽位 "+slot+(names[slot]?"（"+names[slot]+"）":"")+" 的加密配置？"))return;
+  button.disabled=true;oauthStatus("正在删除 OAuth 配置……");
+  try{
+    const deleted=await ghApi("/actions/secrets/RCLONE_OAUTH_"+slot,{method:"DELETE"});
+    if(!deleted.ok&&deleted.status!==404)throw new Error(apiErrorText("删除 OAuth Secret",deleted.status));
+    delete names[slot];localStorage.setItem(OAUTH_SLOT_NAMES_KEY,JSON.stringify(names));
+    renderOAuthSlots();
+    const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
+    if(!dispatch.ok){oauthStatus("OAuth Secret 已删除，但刷新网盘列表失败（HTTP "+dispatch.status+"）。",true);return;}
+    oauthStatus("已删除 OAuth 槽位 "+slot+"，云端正在刷新网盘列表。");
+  }catch(e){oauthStatus(e instanceof Error?e.message:String(e),true);}
   finally{button.disabled=false;}
 }
 function decodeContent(j){return JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))));}
@@ -410,10 +596,13 @@ function clearScanHistory(){
   renderScanHistory();renderScan();
 }
 document.getElementById("webdavSlot").addEventListener("change",loadWebdavSlotName);
+document.getElementById("oauthSlot").addEventListener("change",()=>loadOAuthSlotName(true));
+document.getElementById("oauthProvider").addEventListener("input",()=>document.getElementById("oauthPcloudHostBox").style.display=document.getElementById("oauthProvider").value.trim()==="pcloud"?"block":"none");
 window.addEventListener("pagehide",()=>{
   if(document.getElementById("clearScanHistoryOnClose").checked){suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
   document.getElementById("webdavPass").value="";
   document.getElementById("webdavBearer").value="";
+  document.getElementById("oauthCallback").value="";
 });
 function updateScopePickerVisibility(){const show=document.querySelectorAll("input[name=m]")[1].checked;document.querySelectorAll(".scope-picker").forEach(btn=>btn.style.display=show?"inline-block":"none");}
 function toggleScheduleFolder(btn){const path=btn.dataset.path;if(selectedDirs.has(path)){selectedDirs.delete(path);btn.innerText="追更此文件夹";btn.classList.remove("warn");}else{selectedDirs.add(path);btn.innerText="已加入追更";btn.classList.add("warn");}}
@@ -431,10 +620,30 @@ function renderScan(){
   btn.disabled=false;btn.innerText="🔍 检索文件";const k=sc.request_id+sc.status+sc.url+(sc.files||[]).length;if(fb.dataset.rendered===k)return;fb.dataset.rendered=k;fb.style.display="block";
   if(sc.status==="error"){fb.innerHTML='<span style="color:red">'+esc(sc.msg)+'</span>';return;}
   if(sc.status==="done"&&sc.files&&sc.files.length){
-    fb.innerHTML='<div style="position:sticky;top:-10px;z-index:10;background:#fff;padding:6px 0;margin-top:-10px;margin-bottom:8px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><b>📂 目录（'+sc.files.length+' 项）</b><div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#096dd9;background:#e6f7ff;padding:2px 6px;border-radius:4px"><span>剥离前缀:</span><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(-1)">-</button><b id="depthVal" style="min-width:14px;text-align:center">'+stripDepth+'</b><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(1)">+</button><span>层</span></div><div><button type="button" class="sm" onclick="toggleAll(true)">全选</button><button type="button" class="sm warn" onclick="toggleAll(false)">清空</button></div><div id="pathPreview" style="width:100%;margin-top:4px;padding:4px 8px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:4px;font-size:12px;color:#389e0d"></div></div>'+renderTreeHtml(buildFileTree(sc.files));
+    fb.innerHTML='<div style="position:sticky;top:-10px;z-index:10;background:#fff;padding:6px 0;margin-top:-10px;margin-bottom:8px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><b>📂 目录（'+sc.files.length+' 项）</b><div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#096dd9;background:#e6f7ff;padding:2px 6px;border-radius:4px"><span>剥离前缀:</span><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(-1)">-</button><b id="depthVal" style="min-width:14px;text-align:center">'+stripDepth+'</b><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(1)">+</button><span>层</span></div><div><button type="button" class="sm" onclick="toggleAll(true)">全选</button><button type="button" class="sm warn" onclick="toggleAll(false)">清空</button><button type="button" class="sm btn-sec" onclick="copyScanResults()">复制列表</button></div><div id="pathPreview" style="width:100%;margin-top:4px;padding:4px 8px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:4px;font-size:12px;color:#389e0d"></div></div>'+renderTreeHtml(buildFileTree(sc.files));
     updateScopePickerVisibility();
     updatePreview();
   }else if(sc.status==="done")fb.innerHTML='<span style="color:#888">本次检索没有找到文件。</span>';
+}
+async function copyScanResults(){
+  const history=viewedScanHistoryId&&readScanHistory(),record=history&&history.find(x=>x.id===viewedScanHistoryId);
+  const scan=record?{status:"done",files:record.files}:curData.scan;
+  if(scan?.status!=="done"||!Array.isArray(scan.files)||!scan.files.length)return alert("当前没有可复制的检索结果。");
+  const text=scan.files.map(file=>file.name||String(file.path||"").split("||")[0]).filter(Boolean).join("\n");
+  if(!text)return alert("检索结果中没有可复制的文件路径。");
+  try{
+    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
+    else throw new Error("Clipboard API unavailable");
+  }catch(e){
+    const textarea=document.createElement("textarea");let copied=false;
+    textarea.value=text;textarea.style.position="fixed";textarea.style.opacity="0";
+    document.body.appendChild(textarea);
+    try{textarea.select();copied=document.execCommand("copy");}
+    catch(copyError){copied=false;}
+    finally{textarea.remove();}
+    if(!copied)return alert("复制失败，请检查浏览器剪贴板权限后重试。");
+  }
+  alert("已复制 "+scan.files.length+" 条文件路径。");
 }
 async function scanFiles(){
   const u=document.getElementById("url").value.trim(),c=document.getElementById("code").value.trim(),fb=document.getElementById("fileBox");
@@ -487,6 +696,7 @@ async function delT(id){
 async function retryT(id){await loadData();const t=curData.tasks.find(x=>x.id===id);if(t){t.status="pending";t.progress="手动重试";await saveData("retry",true);}}
 async function clearDone(){await loadData();curData.tasks=curData.tasks.filter(x=>x.status!=="completed");await saveData("clear");}
 loadWebdavSlotName();
+renderOAuthSlots();
 checkInit();
 </script>
 </body>
