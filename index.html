@@ -71,7 +71,16 @@ button:disabled{background:#91d5ff}
     <div id="syncHint" style="display:none;background:#fffbe6;border:1px solid #ffe58f;padding:8px 10px;border-radius:6px;margin:4px 0 10px;font-size:13px;color:#664d03">
       默认追更整个分享链接。只追更其中某个文件夹时，先检索并点文件夹旁的【追更此文件夹】；该文件夹后续新增的文件也会纳入追更。勾选单个文件则只追更这些文件。也可以直接粘贴目标文件夹自己的分享链接。
     </div>
-    <input id="url" placeholder="粘贴分享链接 (GD / Nextcloud / MEGA / pCloud) 或 已绑定网盘路径">
+    <div class="row">
+      <input id="url" placeholder="粘贴分享链接 (GD / Nextcloud / MEGA / pCloud) 或 已绑定网盘路径" style="margin:0;flex:1;min-width:0">
+      <select id="scanHistorySelect" aria-label="历史检索记录" style="width:155px;flex-shrink:0;margin:0" onchange="if(this.value)showScanHistory(this.value)">
+        <option value="">历史检索记录</option>
+      </select>
+    </div>
+    <div class="row" style="justify-content:space-between;margin:6px 0 10px">
+      <label class="rg" style="margin:0"><input id="clearScanHistoryOnClose" type="checkbox">关闭网页时清除记录</label>
+      <div><button type="button" class="sm del" onclick="deleteSelectedScanHistory()">删除选中</button><button type="button" class="sm del" onclick="clearScanHistory()">清空全部</button></div>
+    </div>
     <div class="row">
       <input id="code" autocomplete="new-password" placeholder="提取码 / 密码 (无密码留空)" style="margin:0">
       <button type="button" id="scanBtn" class="btn-sec" style="width:140px;flex-shrink:0" onclick="scanFiles()">🔍 检索文件</button>
@@ -103,11 +112,6 @@ button:disabled{background:#91d5ff}
       <div style="font-size:12px;color:#666;margin:-4px 0 10px">后台每小时整点检查一次。设为 09:30 会在 10:00 左右启动；设为 09:00 则会在 09:00 检查启动。可按需要把时间设早一些；若错过某次检查，会在后续检查中补上。</div>
     </div>
     <button type="button" id="subBtn" onclick="add()">立即开始转存任务</button>
-  </div>
-  <div class="card">
-    <h2>检索记录 <button type="button" class="sm del" onclick="clearScanHistory()">清空全部</button></h2>
-    <label class="rg"><input id="clearScanHistoryOnClose" type="checkbox">关闭或离开网页时清除全部检索记录</label>
-    <div id="scanHistory">暂无检索记录</div>
   </div>
   <div class="card">
     <h2>WebDAV 网页配置</h2>
@@ -345,14 +349,21 @@ function readScanHistory(){
     if(!Array.isArray(history))throw new Error("记录格式无效");
     return history.filter(x=>x&&typeof x.id==="string"&&typeof x.url==="string"&&Array.isArray(x.files)).slice(0,MAX_SCAN_HISTORY);
   }catch(e){
-    document.getElementById("scanHistory").innerText="检索记录读取失败："+(e instanceof Error?e.message:String(e));
+    const select=document.getElementById("scanHistorySelect");
+    select.innerHTML='<option value="">检索记录读取失败</option>';
+    select.title=e instanceof Error?e.message:String(e);
     return null;
   }
 }
 function renderScanHistory(){
-  const box=document.getElementById("scanHistory"),history=readScanHistory();
+  const select=document.getElementById("scanHistorySelect"),history=readScanHistory();
   if(!history)return;
-  box.innerHTML=history.map(x=>'<div class="item"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>'+esc(x.time||"")+' · '+x.files.length+' 项</b><div><button type="button" class="sm" data-history-open="'+esc(x.id)+'">查看</button><button type="button" class="sm del" data-history-delete="'+esc(x.id)+'">删除</button></div></div><div style="color:#666;word-break:break-all;margin-top:4px">'+esc(x.url)+'</div></div>').join("")||"暂无检索记录";
+  const selected=viewedScanHistoryId||select.value;
+  select.innerHTML='<option value="">历史检索记录 ('+history.length+')</option>'+history.map(x=>{
+    const shortUrl=x.url.length>36?x.url.slice(0,33)+"...":x.url;
+    return '<option value="'+esc(x.id)+'">'+esc(x.time||"")+' · '+esc(shortUrl)+'</option>';
+  }).join("");
+  select.value=history.some(x=>x.id===selected)?selected:"";
 }
 function scanHistoryId(sc){return sc.request_id||sc.url+"|"+(sc.created_at||"");}
 function suppressCurrentScanHistory(){
@@ -367,13 +378,15 @@ function rememberScan(sc){
   if(history.some(x=>x.id===id))return;
   history.unshift({id,url:sc.url,time:nowStr(),files:Array.isArray(sc.files)?sc.files:[]});
   try{localStorage.setItem(SCAN_HISTORY_KEY,JSON.stringify(history.slice(0,MAX_SCAN_HISTORY)));}
-  catch(e){document.getElementById("scanHistory").innerText="保存检索记录失败："+(e instanceof Error?e.message:String(e));return;}
+  catch(e){document.getElementById("scanHistorySelect").title="保存检索记录失败："+(e instanceof Error?e.message:String(e));return;}
+  viewedScanHistoryId=id;
   renderScanHistory();
 }
 function showScanHistory(id){
   const history=readScanHistory();if(!history)return;
   const record=history.find(x=>x.id===id);if(!record)return;
   viewedScanHistoryId=id;document.getElementById("url").value=record.url;
+  document.getElementById("scanHistorySelect").value=id;
   document.getElementById("fileBox").dataset.rendered="";renderScan();
 }
 function deleteScanHistory(id){
@@ -384,6 +397,11 @@ function deleteScanHistory(id){
   if(viewedScanHistoryId===id)viewedScanHistoryId="";
   document.getElementById("fileBox").dataset.rendered="";renderScanHistory();renderScan();
 }
+function deleteSelectedScanHistory(){
+  const id=document.getElementById("scanHistorySelect").value;
+  if(!id)return alert("请先在历史检索下拉框中选择一条记录。");
+  deleteScanHistory(id);
+}
 function clearScanHistory(){
   if(!confirm("确定清空全部检索记录？"))return;
   try{suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
@@ -391,11 +409,6 @@ function clearScanHistory(){
   viewedScanHistoryId="";document.getElementById("fileBox").dataset.rendered="";
   renderScanHistory();renderScan();
 }
-document.getElementById("scanHistory").addEventListener("click",e=>{
-  const button=e.target.closest("button");if(!button)return;
-  if(button.dataset.historyOpen)showScanHistory(button.dataset.historyOpen);
-  if(button.dataset.historyDelete)deleteScanHistory(button.dataset.historyDelete);
-});
 document.getElementById("webdavSlot").addEventListener("change",loadWebdavSlotName);
 window.addEventListener("pagehide",()=>{
   if(document.getElementById("clearScanHistoryOnClose").checked){suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
