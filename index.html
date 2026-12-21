@@ -173,7 +173,7 @@ window.githubSecretCrypto = sodium;
 window.githubSecretCryptoReady = sodium.ready;
 </script>
 <script>
-let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,dirReqQueue=[],dirBrowseGeneration=0,viewedScanHistoryId="",dataLoaded=false,oauthPending=null;
+let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,pendingDirRequestId="",selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,dirReqQueue=[],dirBrowseGeneration=0,viewedScanHistoryId="",dataLoaded=false,oauthPending=null;
 const SCAN_HISTORY_KEY="ct_scan_history",SCAN_HISTORY_HIDDEN_KEY="ct_scan_history_hidden",OAUTH_SLOT_NAMES_KEY="ct_oauth_slot_names",MAX_SCAN_HISTORY=10;
 const esc=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const tm=()=>{const show=document.querySelectorAll("input[name=m]")[1].checked;document.getElementById("so").style.display=show?"block":"none";document.getElementById("syncHint").style.display=show?"block":"none";updateScopePickerVisibility();};
@@ -517,7 +517,7 @@ async function processNextDirectoryRequest(){
   const job=dirReqQueue.shift();if(!job)return;
   if(job.generation!==dirBrowseGeneration){processNextDirectoryRequest();return;}
   const {parent,el,remote}=job;let request=null;
-  dirReqSubmitting=true;el.innerHTML="<div style='color:#1890ff;padding:4px 8px;font-size:12px'>⏳ 正在云端读取子目录...</div>";
+  dirReqSubmitting=true;pendingDirEl=null;pendingDirRequestId="";el.innerHTML="<div style='color:#1890ff;padding:4px 8px;font-size:12px'>⏳ 正在云端读取子目录...</div>";
   try{
     await loadData(true);
     let previousRequest=curData.dir_req,pendingAt=Date.parse(previousRequest?.created_at||"");
@@ -530,7 +530,7 @@ async function processNextDirectoryRequest(){
       }
     }
     request={request_id:crypto.randomUUID(),status:"pending",created_at:new Date().toISOString(),remote,parent,dirs:[],msg:""};
-    pendingDirEl=el;curData.dir_req=request;
+    pendingDirEl=el;pendingDirRequestId=request.request_id;curData.dir_req=request;
     await requestAux("dir_req.json",request,"list-dirs","request destination directories");
     const deadline=Date.now()+180000;
     while(Date.now()<deadline){
@@ -543,11 +543,12 @@ async function processNextDirectoryRequest(){
   }catch(e){
     if(request){curData.dir_req=await markAuxError("dir_req.json",request,e,"mark directory request failed");renderDirReq();}
     else{pendingDirEl=null;el.innerHTML="<div style='color:red;padding:4px 8px;font-size:12px'>"+esc(e.message)+"</div>";}
-  }finally{dirReqSubmitting=false;processNextDirectoryRequest();}
+  }finally{if(request&&pendingDirRequestId===request.request_id){pendingDirEl=null;pendingDirRequestId="";}dirReqSubmitting=false;processNextDirectoryRequest();}
 }
 function renderDirReq(){
-  const dr=curData.dir_req;if(!dr||!pendingDirEl||dr.status==="pending")return;
+  const dr=curData.dir_req;if(!dr||!pendingDirEl||dr.request_id!==pendingDirRequestId||dr.status==="pending")return;
   const el=pendingDirEl;pendingDirEl=null;
+  pendingDirRequestId="";
   if(dr.status==="error"){el.innerHTML="<div style='color:red;padding:4px 8px;font-size:12px'>"+esc(dr.msg||"读取失败")+"</div>";return;}
   if(!dr.dirs||!dr.dirs.length){el.innerHTML="<div style='color:#999;padding:4px 8px;font-size:12px'>(无子文件夹)</div>";return;}
   el.innerHTML=dr.dirs.map(d=>'<div class="t-node"><div class="t-row" data-full="'+esc(d.full)+'" onclick="expandDestNode(this,event)"><span class="t-arrow">▶</span><span style="flex:1">📁 <b>'+esc(d.name)+'</b></span><button type="button" class="sm" data-dir="'+esc(d.full)+'" onclick="event.stopPropagation();pickDest(this.dataset.dir)">选定</button></div><div class="t-children t-collapsed" data-loaded="0"></div></div>').join("");
