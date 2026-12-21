@@ -151,8 +151,9 @@ button:disabled{background:#91d5ff}
     </div>
     <button type="button" id="startOAuthBtn" onclick="startOAuthAuthorization()">🔗 获取官方授权链接</button>
     <div id="oauthLinkBox" style="display:none;margin:8px 0;padding:8px;background:#f0f7ff;border-radius:6px">
-      <a id="oauthLink" target="_blank" rel="noopener noreferrer">打开官方登录页面</a>
-      <div style="font-size:12px;color:#666;margin-top:5px">授权成功后，复制浏览器地址栏中跳出的完整 127.0.0.1 回调网址，粘贴到下方。</div>
+      <div style="font-size:12px;color:#666;margin-bottom:4px">复制下方官方链接到浏览器打开，或直接点击链接。登录授权后，再复制浏览器地址栏中的完整 127.0.0.1 回调网址并粘贴到下方。</div>
+      <div class="row"><input id="oauthAuthUrl" type="url" readonly aria-label="官方授权链接" style="margin:0;flex:1;min-width:0"><button type="button" class="sm" onclick="copyOAuthUrl()">复制链接</button></div>
+      <a id="oauthLink" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px">在新标签页打开官方登录页面</a>
     </div>
     <input id="oauthCallback" type="url" autocomplete="off" placeholder="粘贴完整 http://127.0.0.1:53682/... 回调网址">
     <div class="row">
@@ -328,9 +329,9 @@ async function dispatchOAuthStep(step,pending,callbackUrl=""){
       const stepPrefix=step==="1_get_url"?"第1步":"第2步",actionStep=(jobs[0].steps||[]).find(item=>item.name.includes(stepPrefix));
       if(!actionStep)throw new Error("OAuth 工作流中没有找到对应步骤日志。");
       let logsResponse;
-      try{logsResponse=await ghApi("/actions/jobs/"+jobs[0].id+"/steps/"+actionStep.number+"/logs",{headers:{Accept:"text/plain"}});}
+      try{logsResponse=await ghApi("/actions/jobs/"+jobs[0].id+"/steps/"+actionStep.number+"/logs");}
       catch(e){throw new Error("浏览器无法读取 Actions 运行日志，请确认 Token 有 Actions 读写权限。"+(run.html_url?"运行记录："+run.html_url:""));}
-      if(!logsResponse.ok)throw new Error(apiErrorText("读取 OAuth 转换结果",logsResponse.status));
+      if(!logsResponse.ok)throw new Error(apiErrorText("读取 OAuth 运行结果",logsResponse.status));
       const logs=await logsResponse.text();
       if(run.conclusion!=="success"){
         const cleaned=await deleteOAuthRun(run.id);
@@ -344,6 +345,18 @@ async function dispatchOAuthStep(step,pending,callbackUrl=""){
   throw new Error("等待 OAuth 工作流超时。请检查 Actions 队列后重试。");
 }
 function cleanActionLogs(logs){return logs.replace(/\u001b\[[0-9;]*m/g,"");}
+async function copyOAuthUrl(){
+  const url=document.getElementById("oauthAuthUrl").value;
+  if(!url)return oauthStatus("当前没有可复制的授权链接。",true);
+  try{
+    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(url);
+    else throw new Error("Clipboard API unavailable");
+  }catch(e){
+    const input=document.getElementById("oauthAuthUrl");input.focus();input.select();
+    if(!document.execCommand("copy"))return oauthStatus("复制失败，请手动选中授权链接并复制。",true);
+  }
+  oauthStatus("官方授权链接已复制，请在浏览器中打开。");
+}
 function extractOAuthUrl(logs){
   const lines=cleanActionLogs(logs).split(/\r?\n/),marker=lines.findIndex(line=>line.includes("请复制下方真实官方网址"));
   const url=lines.slice(marker+1,marker+10).map(line=>line.match(/https:\/\/[^\s]+/)?.[0]).find(Boolean);
@@ -389,7 +402,7 @@ async function startOAuthAuthorization(){
   button.disabled=true;oauthStatus("正在云端启动授权，请稍候……");
   try{
     const result=await dispatchOAuthStep("1_get_url",oauthPending),url=extractOAuthUrl(result.logs),cleaned=await deleteOAuthRun(result.runId);
-    const link=document.getElementById("oauthLink");link.href=url;document.getElementById("oauthLinkBox").style.display="block";
+    const link=document.getElementById("oauthLink");link.href=url;document.getElementById("oauthAuthUrl").value=url;document.getElementById("oauthLinkBox").style.display="block";
     oauthStatus("授权链接已就绪。完成登录后粘贴浏览器跳转出的回调网址。"+(cleaned?"":" 临时运行记录未能自动清理，请勿分享日志。"),!cleaned);
   }catch(e){oauthPending=null;oauthStatus(e instanceof Error?e.message:String(e),true);}
   finally{button.disabled=false;}
@@ -491,8 +504,12 @@ async function loadDestLevel(p,el){
   pendingDirEl=null;el.innerHTML="<div style='color:#1890ff;padding:4px 8px;font-size:12px'>⏳ 读取子目录中...</div>";
   try{
     await loadData(true);
-    if(curData.dir_req?.status==="pending"){el.innerHTML="<div style='color:#fa8c16;padding:4px 8px;font-size:12px'>另一个目录请求正在处理中，请稍后再展开。</div>";if(el.dataset.loaded)el.dataset.loaded="0";return;}
-    request={request_id:crypto.randomUUID(),status:"pending",remote:document.getElementById("rem").value,parent:p,dirs:[],msg:""};
+    const previousRequest=curData.dir_req;
+    const pendingAt=Date.parse(previousRequest?.created_at||"");
+    const pendingAge=Date.now()-pendingAt;
+    const previousRequestActive=previousRequest?.status==="pending"&&Number.isFinite(pendingAt)&&pendingAge>=0&&pendingAge<120000;
+    if(previousRequestActive){el.innerHTML="<div style='color:#fa8c16;padding:4px 8px;font-size:12px'>另一个目录请求正在处理中，请稍后再展开。</div>";if(el.dataset.loaded)el.dataset.loaded="0";return;}
+    request={request_id:crypto.randomUUID(),status:"pending",created_at:new Date().toISOString(),remote:document.getElementById("rem").value,parent:p,dirs:[],msg:""};
     pendingDirEl=el;curData.dir_req=request;
     await requestAux("dir_req.json",request,"list-dirs","request destination directories");
   }catch(e){
