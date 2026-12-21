@@ -36,9 +36,10 @@ button:disabled{background:#91d5ff}
 <div class="box" id="loginBox" style="display:none;max-width:420px;margin-top:60px">
   <div class="card">
     <h2>🔒 管理员身份验证</h2>
-    <input id="ghUser" placeholder="GitHub 用户名">
-    <input id="ghRepo" placeholder="第一个私有仓库名 (如 cloud-transfer)">
-    <input id="ghToken" type="password" placeholder="访问密码 (GitHub Token)">
+    <input id="ghUser" placeholder="GitHub 用户名 (如 ggcyd)">
+    <input id="ghRepo" placeholder="数据仓库名 (如 pcl)">
+    <input id="ghToken" type="password" placeholder="GitHub Token (需 Contents 读写、Actions 写入权限)">
+    <div style="font-size:12px;color:#666;margin:0 0 10px">当前数据文件在 <b>ggcyd/pcl</b> 根目录：用户名填 <b>ggcyd</b>，仓库名只填 <b>pcl</b>（不要填完整链接）。Fine-grained Token 需授权该仓库，并设置 Contents 读写、Actions 写入权限。</div>
     <button type="button" onclick="saveAuth()">解锁进入控制台</button>
   </div>
 </div>
@@ -103,11 +104,17 @@ button:disabled{background:#91d5ff}
     </div>
     <button type="button" id="subBtn" onclick="add()">立即开始转存任务</button>
   </div>
+  <div class="card">
+    <h2>检索记录 <button type="button" class="sm del" onclick="clearScanHistory()">清空全部</button></h2>
+    <label class="rg"><input id="clearScanHistoryOnClose" type="checkbox">关闭或离开网页时清除全部检索记录</label>
+    <div id="scanHistory">暂无检索记录</div>
+  </div>
   <div class="card"><h2>定时追更列表</h2><div id="sl">加载中</div></div>
   <div class="card"><h2>任务队列 <button type="button" class="sm del" onclick="clearDone()">清理已完成</button></h2><div id="tl">加载中</div></div>
 </div>
 <script>
-let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false;
+let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,viewedScanHistoryId="";
+const SCAN_HISTORY_KEY="ct_scan_history",SCAN_HISTORY_HIDDEN_KEY="ct_scan_history_hidden",MAX_SCAN_HISTORY=10;
 const esc=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const tm=()=>{const show=document.querySelectorAll("input[name=m]")[1].checked;document.getElementById("so").style.display=show?"block":"none";document.getElementById("syncHint").style.display=show?"block":"none";updateScopePickerVisibility();};
 const tp=()=>document.getElementById("sub").style.display=document.querySelectorAll("input[name=pm]")[1].checked?"block":"none";
@@ -117,7 +124,7 @@ function setTz(){localStorage.setItem("ct_tz",document.getElementById("tz").valu
 function checkInit(){
   const t=localStorage.getItem("ct_tz");if(t)document.getElementById("tz").value=t;
   if(!cfg){document.getElementById("loginBox").style.display="block";return;}
-  document.getElementById("mainBox").style.display="block";updateClock();setInterval(updateClock,1000);loadData(true);setInterval(loadData,2500);
+  document.getElementById("mainBox").style.display="block";renderScanHistory();updateClock();setInterval(updateClock,1000);loadData(true);setInterval(loadData,2500);
 }
 function saveAuth(){const u=document.getElementById("ghUser").value.trim(),r=document.getElementById("ghRepo").value.trim(),t=document.getElementById("ghToken").value.trim();if(!u||!r||!t)return alert("请填写完整");cfg={u,r,t};localStorage.setItem("ct_cfg",JSON.stringify(cfg));location.reload();}
 function logout(){localStorage.removeItem("ct_cfg");location.reload();}
@@ -125,16 +132,22 @@ async function ghApi(path,opt={}){
   const res=await fetch(atob("aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9yZXBvcy8=")+cfg.u+"/"+cfg.r+path,{...opt,headers:{"Authorization":"Bearer "+cfg.t,"Accept":"application/vnd.github+json",...(opt.headers||{})}});
   if(res.status===401){alert("Token无效");logout();}return res;
 }
+function apiErrorText(action,status){
+  if(status===401)return action+"失败（HTTP 401）：Token 无效或已过期，请重新生成并登录。";
+  if(status===403)return action+"失败（HTTP 403）：Token 没有访问权限；请确认 Token 已授权该仓库。读取需 Contents 读取权限，保存需 Contents 读写权限，启动任务需 Actions 写入权限。";
+  if(status===404)return action+"失败（HTTP 404）：请检查用户名、仓库名和文件位置；私有仓库未授权时也可能返回 404。当前配置："+cfg.u+"/"+cfg.r+"，数据文件应位于仓库根目录 data.json。";
+  return action+"失败（HTTP "+status+"）。";
+}
 function decodeContent(j){return JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))));}
 async function readRepoJson(path){
   const res=await ghApi("/contents/"+path+"?t="+Date.now());
   if(res.status===404)return null;
-  if(!res.ok)throw new Error("读取 "+path+" 失败（HTTP "+res.status+"）");
+  if(!res.ok)throw new Error(apiErrorText("读取 "+path,res.status));
   return decodeContent(await res.json());
 }
 async function loadData(forceAux=false){
   try{
-    const res=await ghApi("/contents/data.json?t="+Date.now());if(!res.ok)throw new Error("读取 data.json 失败（HTTP "+res.status+"）");
+    const res=await ghApi("/contents/data.json?t="+Date.now());if(!res.ok)throw new Error(apiErrorText("读取 data.json",res.status));
     const j=await res.json();curSha=j.sha;const data=decodeContent(j);
     const refreshAux=forceAux||!lastAuxRefresh||Date.now()-lastAuxRefresh>=10000||curData.scan?.status==="pending"||curData.dir_req?.status==="pending";
     if(refreshAux){
@@ -145,12 +158,13 @@ async function loadData(forceAux=false){
     }
     curData=data;
     render();renderScan();renderDirReq();
-  }catch(e){document.getElementById("st").innerText="读取失败，请检查仓库名或Token";}
+  }catch(e){document.getElementById("st").innerText="读取失败："+(e instanceof Error?e.message:String(e));}
 }
 async function saveData(msg,trig=false){
   const data={...curData};delete data.scan;delete data.dir_req;
-  await ghApi("/contents/data.json",{method:"PUT",body:JSON.stringify({message:msg,content:btoa(unescape(encodeURIComponent(JSON.stringify(data,null,2)))),sha:curSha})});
-  if(trig)await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
+  const saved=await ghApi("/contents/data.json",{method:"PUT",body:JSON.stringify({message:msg,content:btoa(unescape(encodeURIComponent(JSON.stringify(data,null,2)))),sha:curSha})});
+  if(!saved.ok)throw new Error(apiErrorText("保存 data.json",saved.status));
+  if(trig){const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});if(!dispatch.ok)throw new Error(apiErrorText("启动转存任务",dispatch.status));}
   await loadData(true);
 }
 async function writeAuxFile(path,data,msg){
@@ -217,6 +231,66 @@ function renderTreeHtml(node,prefix=""){
   for(const f of node.files)h+='<label class="t-row"><span class="t-arrow"></span><input type="checkbox" class="fchk" value="'+esc(f.path)+'" onchange="syncSrcParent(this)"><span style="flex:1;word-break:break-all">📄 '+esc(f.shortName)+'</span><span style="color:#888;font-size:12px">'+esc(f.size)+'</span></label>';
   return h;
 }
+function readScanHistory(){
+  try{
+    const history=JSON.parse(localStorage.getItem(SCAN_HISTORY_KEY)||"[]");
+    if(!Array.isArray(history))throw new Error("记录格式无效");
+    return history.filter(x=>x&&typeof x.id==="string"&&typeof x.url==="string"&&Array.isArray(x.files)).slice(0,MAX_SCAN_HISTORY);
+  }catch(e){
+    document.getElementById("scanHistory").innerText="检索记录读取失败："+(e instanceof Error?e.message:String(e));
+    return null;
+  }
+}
+function renderScanHistory(){
+  const box=document.getElementById("scanHistory"),history=readScanHistory();
+  if(!history)return;
+  box.innerHTML=history.map(x=>'<div class="item"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>'+esc(x.time||"")+' · '+x.files.length+' 项</b><div><button type="button" class="sm" data-history-open="'+esc(x.id)+'">查看</button><button type="button" class="sm del" data-history-delete="'+esc(x.id)+'">删除</button></div></div><div style="color:#666;word-break:break-all;margin-top:4px">'+esc(x.url)+'</div></div>').join("")||"暂无检索记录";
+}
+function scanHistoryId(sc){return sc.request_id||sc.url+"|"+(sc.created_at||"");}
+function suppressCurrentScanHistory(){
+  if(curData.scan?.status==="done")localStorage.setItem(SCAN_HISTORY_HIDDEN_KEY,scanHistoryId(curData.scan));
+}
+function rememberScan(sc){
+  if(!sc||sc.status!=="done"||!sc.url)return;
+  const history=readScanHistory();if(!history)return;
+  const id=scanHistoryId(sc),hiddenId=localStorage.getItem(SCAN_HISTORY_HIDDEN_KEY);
+  if(hiddenId===id)return;
+  if(hiddenId)localStorage.removeItem(SCAN_HISTORY_HIDDEN_KEY);
+  if(history.some(x=>x.id===id))return;
+  history.unshift({id,url:sc.url,time:nowStr(),files:Array.isArray(sc.files)?sc.files:[]});
+  try{localStorage.setItem(SCAN_HISTORY_KEY,JSON.stringify(history.slice(0,MAX_SCAN_HISTORY)));}
+  catch(e){document.getElementById("scanHistory").innerText="保存检索记录失败："+(e instanceof Error?e.message:String(e));return;}
+  renderScanHistory();
+}
+function showScanHistory(id){
+  const history=readScanHistory();if(!history)return;
+  const record=history.find(x=>x.id===id);if(!record)return;
+  viewedScanHistoryId=id;document.getElementById("url").value=record.url;
+  document.getElementById("fileBox").dataset.rendered="";renderScan();
+}
+function deleteScanHistory(id){
+  const history=readScanHistory();if(!history)return;
+  try{localStorage.setItem(SCAN_HISTORY_KEY,JSON.stringify(history.filter(x=>x.id!==id)));}
+  catch(e){alert("删除检索记录失败："+(e instanceof Error?e.message:String(e)));return;}
+  if(curData.scan?.status==="done"&&scanHistoryId(curData.scan)===id)localStorage.setItem(SCAN_HISTORY_HIDDEN_KEY,id);
+  if(viewedScanHistoryId===id)viewedScanHistoryId="";
+  document.getElementById("fileBox").dataset.rendered="";renderScanHistory();renderScan();
+}
+function clearScanHistory(){
+  if(!confirm("确定清空全部检索记录？"))return;
+  try{suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
+  catch(e){alert("清空检索记录失败："+(e instanceof Error?e.message:String(e)));return;}
+  viewedScanHistoryId="";document.getElementById("fileBox").dataset.rendered="";
+  renderScanHistory();renderScan();
+}
+document.getElementById("scanHistory").addEventListener("click",e=>{
+  const button=e.target.closest("button");if(!button)return;
+  if(button.dataset.historyOpen)showScanHistory(button.dataset.historyOpen);
+  if(button.dataset.historyDelete)deleteScanHistory(button.dataset.historyDelete);
+});
+window.addEventListener("pagehide",()=>{
+  if(document.getElementById("clearScanHistoryOnClose").checked){suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
+});
 function updateScopePickerVisibility(){const show=document.querySelectorAll("input[name=m]")[1].checked;document.querySelectorAll(".scope-picker").forEach(btn=>btn.style.display=show?"inline-block":"none");}
 function toggleScheduleFolder(btn){const path=btn.dataset.path;if(selectedDirs.has(path)){selectedDirs.delete(path);btn.innerText="追更此文件夹";btn.classList.remove("warn");}else{selectedDirs.add(path);btn.innerText="已加入追更";btn.classList.add("warn");}}
 function toggleSrcDir(row,e){if(e.target.tagName==="INPUT")return;const ch=row.nextElementSibling,ar=row.querySelector(".t-arrow");ch.classList.toggle("t-collapsed");ar.innerText=ch.classList.contains("t-collapsed")?"▶":"▼";}
@@ -226,22 +300,24 @@ function toggleAll(f){document.querySelectorAll("#fileBox input[type=checkbox]")
 function chgDepth(d){stripDepth=Math.max(0,Math.min(10,stripDepth+d));document.getElementById("depthVal").innerText=stripDepth;updatePreview();}
 function updatePreview(){const b=document.getElementById("pathPreview"),f=document.querySelector(".fchk");if(!b||!f)return;const pts=f.value.split("||")[0].split("/");b.innerText="✨ 剥离后首文件示例："+(pts.length<=stripDepth?pts[pts.length-1]:pts.slice(stripDepth).join("/"));}
 function renderScan(){
-  const sc=curData.scan,fb=document.getElementById("fileBox"),btn=document.getElementById("scanBtn");if(!sc)return;
+  rememberScan(curData.scan);
+  const history=viewedScanHistoryId&&readScanHistory(),record=history&&history.find(x=>x.id===viewedScanHistoryId);
+  const sc=record?{request_id:record.id,status:"done",url:record.url,files:record.files}:curData.scan,fb=document.getElementById("fileBox"),btn=document.getElementById("scanBtn");if(!sc)return;
   if(sc.status==="pending"){btn.disabled=true;btn.innerText="检索中...";fb.style.display="block";fb.innerHTML='<span style="color:#1890ff">⏳ 云端解析目录中...</span>';return;}
-  btn.disabled=false;btn.innerText="🔍 检索文件";const k=sc.status+sc.url+(sc.files||[]).length;if(fb.dataset.rendered===k)return;fb.dataset.rendered=k;fb.style.display="block";
+  btn.disabled=false;btn.innerText="🔍 检索文件";const k=sc.request_id+sc.status+sc.url+(sc.files||[]).length;if(fb.dataset.rendered===k)return;fb.dataset.rendered=k;fb.style.display="block";
   if(sc.status==="error"){fb.innerHTML='<span style="color:red">'+esc(sc.msg)+'</span>';return;}
   if(sc.status==="done"&&sc.files&&sc.files.length){
     fb.innerHTML='<div style="position:sticky;top:-10px;z-index:10;background:#fff;padding:6px 0;margin-top:-10px;margin-bottom:8px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><b>📂 目录（'+sc.files.length+' 项）</b><div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#096dd9;background:#e6f7ff;padding:2px 6px;border-radius:4px"><span>剥离前缀:</span><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(-1)">-</button><b id="depthVal" style="min-width:14px;text-align:center">'+stripDepth+'</b><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(1)">+</button><span>层</span></div><div><button type="button" class="sm" onclick="toggleAll(true)">全选</button><button type="button" class="sm warn" onclick="toggleAll(false)">清空</button></div><div id="pathPreview" style="width:100%;margin-top:4px;padding:4px 8px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:4px;font-size:12px;color:#389e0d"></div></div>'+renderTreeHtml(buildFileTree(sc.files));
     updateScopePickerVisibility();
     updatePreview();
-  }
+  }else if(sc.status==="done")fb.innerHTML='<span style="color:#888">本次检索没有找到文件。</span>';
 }
 async function scanFiles(){
   const u=document.getElementById("url").value.trim(),c=document.getElementById("code").value.trim(),fb=document.getElementById("fileBox");
   if(!u)return alert("请先填写链接");
   await loadData(true);
   if(curData.scan?.status==="pending")return alert("已有检索正在处理中，请稍后再试");
-  selectedDirs.clear();fb.dataset.rendered="";fb.style.display="block";stripDepth=0;
+  selectedDirs.clear();viewedScanHistoryId="";fb.dataset.rendered="";fb.style.display="block";stripDepth=0;
   const request={request_id:crypto.randomUUID(),status:"pending",url:u,code:c,files:[],msg:""};
   curData.scan=request;renderScan();
   try{await requestAux("scan.json",request,"scan-files","request source scan");}
