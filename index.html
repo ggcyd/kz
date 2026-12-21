@@ -38,8 +38,8 @@ button:disabled{background:#91d5ff}
     <h2>🔒 管理员身份验证</h2>
     <input id="ghUser" placeholder="GitHub 用户名 (如 ggcyd)">
     <input id="ghRepo" placeholder="数据仓库名 (如 pcl)">
-    <input id="ghToken" type="password" placeholder="GitHub Token (需 Contents 读写、Actions 写入权限)">
-    <div style="font-size:12px;color:#666;margin:0 0 10px">当前数据文件在 <b>ggcyd/pcl</b> 根目录：用户名填 <b>ggcyd</b>，仓库名只填 <b>pcl</b>（不要填完整链接）。Fine-grained Token 需授权该仓库，并设置 Contents 读写、Actions 写入权限。</div>
+    <input id="ghToken" type="password" placeholder="GitHub Token (需 Contents 读写、Actions 读写权限)">
+    <div style="font-size:12px;color:#666;margin:0 0 10px">当前数据文件在 <b>ggcyd/pcl</b> 根目录：用户名填 <b>ggcyd</b>，仓库名只填 <b>pcl</b>（不要填完整链接）。Fine-grained Token 需授权该仓库，并设置 Contents 读写、Actions 读写权限。</div>
     <button type="button" onclick="saveAuth()">解锁进入控制台</button>
   </div>
 </div>
@@ -109,11 +109,38 @@ button:disabled{background:#91d5ff}
     <label class="rg"><input id="clearScanHistoryOnClose" type="checkbox">关闭或离开网页时清除全部检索记录</label>
     <div id="scanHistory">暂无检索记录</div>
   </div>
+  <div class="card">
+    <h2>WebDAV 网页配置</h2>
+    <div style="font-size:12px;color:#666;margin-bottom:8px">在网页填写服务器和凭据后，会加密保存到对应的 GitHub Actions Secret；原有 RCLONE_CONF_DATA 不会被覆盖。最多配置 5 个槽位。凭据不会保存在浏览器或 data.json 中。Token 需要 Actions 读写权限。</div>
+    <label for="webdavSlot">配置槽位</label>
+    <select id="webdavSlot">
+      <option value="1">WebDAV 槽位 1</option><option value="2">WebDAV 槽位 2</option><option value="3">WebDAV 槽位 3</option><option value="4">WebDAV 槽位 4</option><option value="5">WebDAV 槽位 5</option>
+    </select>
+    <input id="webdavName" autocomplete="off" placeholder="Rclone 配置名，如 webdav">
+    <input id="webdavUrl" type="url" autocomplete="url" placeholder="WebDAV 地址，如 https://cloud.example.com/remote.php/dav/files/用户名/">
+    <label for="webdavVendor">服务类型</label>
+    <select id="webdavVendor">
+      <option value="nextcloud">Nextcloud</option><option value="owncloud">ownCloud</option><option value="infinitescale">ownCloud Infinite Scale</option><option value="fastmail">Fastmail</option><option value="sharepoint">SharePoint</option><option value="sharepoint-ntlm">SharePoint NTLM</option><option value="rclone">rclone WebDAV</option><option value="other">其他 WebDAV</option>
+    </select>
+    <input id="webdavUser" autocomplete="username" placeholder="用户名（使用密码登录时必填）">
+    <input id="webdavPass" type="password" autocomplete="new-password" placeholder="密码 / 应用密码（修改配置时需重新输入）">
+    <input id="webdavBearer" type="password" autocomplete="new-password" placeholder="Bearer Token（可选，不与用户名密码同时使用）">
+    <div class="row"><button type="button" id="saveWebdavBtn" onclick="saveWebdav()">🔐 加密保存并刷新网盘列表</button><button type="button" id="deleteWebdavBtn" class="del" onclick="deleteWebdav()">删除槽位</button></div>
+    <div id="webdavStatus" role="status" style="font-size:12px;margin-top:8px"></div>
+  </div>
   <div class="card"><h2>定时追更列表</h2><div id="sl">加载中</div></div>
   <div class="card"><h2>任务队列 <button type="button" class="sm del" onclick="clearDone()">清理已完成</button></h2><div id="tl">加载中</div></div>
 </div>
+<script type="importmap">
+{"imports":{"libsodium-sumo":"./vendor/libsodium/libsodium-sumo.mjs"}}
+</script>
+<script type="module">
+import sodium from "./vendor/libsodium/libsodium-wrappers.mjs";
+window.githubSecretCrypto = sodium;
+window.githubSecretCryptoReady = sodium.ready;
+</script>
 <script>
-let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,viewedScanHistoryId="";
+let cfg=JSON.parse(localStorage.getItem("ct_cfg")||"null"),curSha="",curData={tasks:[],schedules:[],scan:null,dir_req:null,remotes:[]},stripDepth=0,lastTJ="",lastSJ="",pendingDirEl=null,selectedDirs=new Set(),lastAuxRefresh=0,dirReqSubmitting=false,viewedScanHistoryId="",dataLoaded=false;
 const SCAN_HISTORY_KEY="ct_scan_history",SCAN_HISTORY_HIDDEN_KEY="ct_scan_history_hidden",MAX_SCAN_HISTORY=10;
 const esc=s=>String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 const tm=()=>{const show=document.querySelectorAll("input[name=m]")[1].checked;document.getElementById("so").style.display=show?"block":"none";document.getElementById("syncHint").style.display=show?"block":"none";updateScopePickerVisibility();};
@@ -134,9 +161,89 @@ async function ghApi(path,opt={}){
 }
 function apiErrorText(action,status){
   if(status===401)return action+"失败（HTTP 401）：Token 无效或已过期，请重新生成并登录。";
-  if(status===403)return action+"失败（HTTP 403）：Token 没有访问权限；请确认 Token 已授权该仓库。读取需 Contents 读取权限，保存需 Contents 读写权限，启动任务需 Actions 写入权限。";
-  if(status===404)return action+"失败（HTTP 404）：请检查用户名、仓库名和文件位置；私有仓库未授权时也可能返回 404。当前配置："+cfg.u+"/"+cfg.r+"，数据文件应位于仓库根目录 data.json。";
+  if(status===403)return action+"失败（HTTP 403）：Token 没有访问权限；请确认 Token 已授权该仓库。读取需 Contents 读取权限，保存需 Contents 读写权限，管理 WebDAV Secret 需 Actions 读写权限，启动任务需 Actions 写入权限。";
+  if(status===404)return action+"失败（HTTP 404）：请检查用户名、仓库名和 Token 是否已授权该私有仓库；读取数据文件时也请确认 data.json 位于仓库根目录。当前配置："+cfg.u+"/"+cfg.r+"。";
   return action+"失败（HTTP "+status+"）。";
+}
+function webdavStatus(message,isError=false){
+  const el=document.getElementById("webdavStatus");el.innerText=message;el.style.color=isError?"#ff4d4f":"#389e0d";
+}
+async function rcloneObscure(password){
+  const key=Uint8Array.from([0x9c,0x93,0x5b,0x48,0x73,0x0a,0x55,0x4d,0x6b,0xfd,0x7c,0x63,0xc8,0x86,0xa9,0x2b,0xd3,0x90,0x19,0x8e,0xb8,0x12,0x8a,0xfb,0xf4,0xde,0x16,0x2b,0x8b,0x95,0xf6,0x38]);
+  const iv=crypto.getRandomValues(new Uint8Array(16));
+  const cryptoKey=await crypto.subtle.importKey("raw",key,{name:"AES-CTR"},false,["encrypt"]);
+  const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-CTR",counter:iv,length:128},cryptoKey,new TextEncoder().encode(password)));
+  const combined=new Uint8Array(iv.length+encrypted.length);combined.set(iv);combined.set(encrypted,iv.length);
+  let binary="";for(const byte of combined)binary+=String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function selectedWebdavSlot(){return document.getElementById("webdavSlot").value;}
+function loadWebdavSlotName(){
+  try{
+    const names=JSON.parse(localStorage.getItem("ct_webdav_slot_names")||"{}");
+    document.getElementById("webdavName").value=names[selectedWebdavSlot()]||"";
+  }catch(e){webdavStatus("读取槽位信息失败："+(e instanceof Error?e.message:String(e)),true);}
+}
+async function saveWebdav(){
+  const button=document.getElementById("saveWebdavBtn");
+  const name=document.getElementById("webdavName").value.trim();
+  const rawUrl=document.getElementById("webdavUrl").value.trim();
+  const vendor=document.getElementById("webdavVendor").value;
+  const user=document.getElementById("webdavUser").value;
+  const password=document.getElementById("webdavPass").value;
+  const bearer=document.getElementById("webdavBearer").value;
+  const slot=selectedWebdavSlot(),remoteNameKey="ct_webdav_slot_names";
+  if(!dataLoaded)return webdavStatus("请先等待仓库数据读取成功，避免覆盖已有网盘配置。",true);
+  if(!/^[a-zA-Z0-9_-]{1,64}$/.test(name))return webdavStatus("配置名只能包含字母、数字、下划线和连字符（最多 64 位）。",true);
+  let endpoint;
+  try{endpoint=new URL(rawUrl);}catch(e){return webdavStatus("请输入有效的 WebDAV 地址。",true);}
+  if(!["https:","http:"].includes(endpoint.protocol)||endpoint.username||endpoint.password||/[\r\n]/.test(rawUrl))return webdavStatus("地址必须是 HTTP(S) URL，且不能包含用户名、密码或换行符。",true);
+  if(/[\r\n]/.test(user)||/[\r\n]/.test(password)||/[\r\n]/.test(bearer))return webdavStatus("凭据不能包含换行符。",true);
+  if(Boolean(bearer)&&(Boolean(user)||Boolean(password)))return webdavStatus("Bearer Token 不能与用户名/密码同时填写。",true);
+  if(!bearer&&(Boolean(user)!==Boolean(password)))return webdavStatus("请同时填写用户名和密码，或改用 Bearer Token。",true);
+  if(!bearer&&!user)return webdavStatus("请填写用户名和密码，或填写 Bearer Token。",true);
+  let slotNames={};
+  try{slotNames=JSON.parse(localStorage.getItem(remoteNameKey)||"{}");}catch(e){return webdavStatus("槽位记录损坏，请清除该网页的 WebDAV 槽位记录后重试。",true);}
+  if(curData.remotes.includes(name)&&slotNames[slot]!==name)return webdavStatus("此配置名已被其他网盘占用。请换一个配置名，避免覆盖现有网盘。",true);
+  button.disabled=true;webdavStatus("正在生成配置并加密保存……");
+  try{
+    let config="["+name+"]\ntype = webdav\nurl = "+endpoint.href+"\nvendor = "+vendor+"\n";
+    if(bearer)config+="bearer_token = "+bearer+"\n";
+    else config+="user = "+user+"\npass = "+await rcloneObscure(password)+"\n";
+    const sodium=window.githubSecretCrypto;await window.githubSecretCryptoReady;
+    if(!sodium)throw new Error("加密组件未能加载，请刷新页面后重试。");
+    const publicKeyResponse=await ghApi("/actions/secrets/public-key");
+    if(!publicKeyResponse.ok)throw new Error(apiErrorText("读取仓库 Secret 公钥",publicKeyResponse.status));
+    const publicKey=await publicKeyResponse.json();
+    const key=sodium.from_base64(publicKey.key,sodium.base64_variants.ORIGINAL);
+    const ciphertext=sodium.crypto_box_seal(sodium.from_string(config),key);
+    const encryptedValue=sodium.to_base64(ciphertext,sodium.base64_variants.ORIGINAL);
+    const secretName="RCLONE_WEBDAV_"+slot;
+    const saved=await ghApi("/actions/secrets/"+secretName,{method:"PUT",body:JSON.stringify({encrypted_value:encryptedValue,key_id:publicKey.key_id})});
+    if(!saved.ok)throw new Error(apiErrorText("保存 WebDAV Secret",saved.status));
+    document.getElementById("webdavPass").value="";document.getElementById("webdavBearer").value="";
+    slotNames[slot]=name;localStorage.setItem(remoteNameKey,JSON.stringify(slotNames));
+    const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
+    if(!dispatch.ok){webdavStatus("Secret 已加密保存；但刷新网盘列表失败（HTTP "+dispatch.status+"）。后台下次运行时会加载它。",true);return;}
+    webdavStatus("已加密保存到槽位 "+slot+"。云端正在刷新网盘列表，稍后点击“立即刷新”即可使用。");
+  }catch(e){webdavStatus(e instanceof Error?e.message:String(e),true);}
+  finally{button.disabled=false;}
+}
+async function deleteWebdav(){
+  const slot=selectedWebdavSlot(),button=document.getElementById("deleteWebdavBtn");
+  if(!confirm("确定删除 WebDAV 槽位 "+slot+" 的配置？该槽位将不再出现在网盘列表中。"))return;
+  button.disabled=true;webdavStatus("正在删除 WebDAV 配置……");
+  try{
+    const deleted=await ghApi("/actions/secrets/RCLONE_WEBDAV_"+slot,{method:"DELETE"});
+    if(!deleted.ok&&deleted.status!==404)throw new Error(apiErrorText("删除 WebDAV Secret",deleted.status));
+    const names=JSON.parse(localStorage.getItem("ct_webdav_slot_names")||"{}");delete names[slot];
+    localStorage.setItem("ct_webdav_slot_names",JSON.stringify(names));
+    const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
+    if(!dispatch.ok){webdavStatus("Secret 已删除；但刷新网盘列表失败（HTTP "+dispatch.status+"）。后台下次运行时会更新。",true);return;}
+    document.getElementById("webdavName").value="";document.getElementById("webdavPass").value="";document.getElementById("webdavBearer").value="";
+    webdavStatus("已删除槽位 "+slot+"，云端正在刷新网盘列表。");
+  }catch(e){webdavStatus(e instanceof Error?e.message:String(e),true);}
+  finally{button.disabled=false;}
 }
 function decodeContent(j){return JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))));}
 async function readRepoJson(path){
@@ -157,6 +264,7 @@ async function loadData(forceAux=false){
       data.scan=curData.scan||data.scan||null;data.dir_req=curData.dir_req||data.dir_req||null;
     }
     curData=data;
+    dataLoaded=true;
     render();renderScan();renderDirReq();
   }catch(e){document.getElementById("st").innerText="读取失败："+(e instanceof Error?e.message:String(e));}
 }
@@ -288,8 +396,11 @@ document.getElementById("scanHistory").addEventListener("click",e=>{
   if(button.dataset.historyOpen)showScanHistory(button.dataset.historyOpen);
   if(button.dataset.historyDelete)deleteScanHistory(button.dataset.historyDelete);
 });
+document.getElementById("webdavSlot").addEventListener("change",loadWebdavSlotName);
 window.addEventListener("pagehide",()=>{
   if(document.getElementById("clearScanHistoryOnClose").checked){suppressCurrentScanHistory();localStorage.removeItem(SCAN_HISTORY_KEY);}
+  document.getElementById("webdavPass").value="";
+  document.getElementById("webdavBearer").value="";
 });
 function updateScopePickerVisibility(){const show=document.querySelectorAll("input[name=m]")[1].checked;document.querySelectorAll(".scope-picker").forEach(btn=>btn.style.display=show?"inline-block":"none");}
 function toggleScheduleFolder(btn){const path=btn.dataset.path;if(selectedDirs.has(path)){selectedDirs.delete(path);btn.innerText="追更此文件夹";btn.classList.remove("warn");}else{selectedDirs.add(path);btn.innerText="已加入追更";btn.classList.add("warn");}}
@@ -362,6 +473,7 @@ async function delT(id){
 }
 async function retryT(id){await loadData();const t=curData.tasks.find(x=>x.id===id);if(t){t.status="pending";t.progress="手动重试";await saveData("retry",true);}}
 async function clearDone(){await loadData();curData.tasks=curData.tasks.filter(x=>x.status!=="completed");await saveData("clear");}
+loadWebdavSlotName();
 checkInit();
 </script>
 </body>
