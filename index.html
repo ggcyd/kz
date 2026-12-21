@@ -667,30 +667,10 @@ function renderScan(){
   btn.disabled=false;btn.innerText="🔍 检索文件";const k=sc.request_id+sc.status+sc.url+(sc.files||[]).length;if(fb.dataset.rendered===k)return;fb.dataset.rendered=k;fb.style.display="block";
   if(sc.status==="error"){fb.innerHTML='<span style="color:red">'+esc(sc.msg)+'</span>';return;}
   if(sc.status==="done"&&sc.files&&sc.files.length){
-    fb.innerHTML='<div style="position:sticky;top:-10px;z-index:10;background:#fff;padding:6px 0;margin-top:-10px;margin-bottom:8px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><b>📂 目录（'+sc.files.length+' 项）</b><div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#096dd9;background:#e6f7ff;padding:2px 6px;border-radius:4px"><span>剥离前缀:</span><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(-1)">-</button><b id="depthVal" style="min-width:14px;text-align:center">'+stripDepth+'</b><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(1)">+</button><span>层</span></div><div><button type="button" class="sm" onclick="toggleAll(true)">全选</button><button type="button" class="sm warn" onclick="toggleAll(false)">清空</button><button type="button" class="sm btn-sec" onclick="copyScanResults()">复制列表</button></div><div id="pathPreview" style="width:100%;margin-top:4px;padding:4px 8px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:4px;font-size:12px;color:#389e0d"></div></div>'+renderTreeHtml(buildFileTree(sc.files));
+    fb.innerHTML='<div style="position:sticky;top:-10px;z-index:10;background:#fff;padding:6px 0;margin-top:-10px;margin-bottom:8px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><b>📂 目录（'+sc.files.length+' 项）</b><div style="display:flex;align-items:center;gap:4px;font-size:12px;color:#096dd9;background:#e6f7ff;padding:2px 6px;border-radius:4px"><span>剥离前缀:</span><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(-1)">-</button><b id="depthVal" style="min-width:14px;text-align:center">'+stripDepth+'</b><button type="button" class="sm" style="margin:0;padding:1px 7px" onclick="chgDepth(1)">+</button><span>层</span></div><div><button type="button" class="sm" onclick="toggleAll(true)">全选</button><button type="button" class="sm warn" onclick="toggleAll(false)">清空</button></div><div id="pathPreview" style="width:100%;margin-top:4px;padding:4px 8px;background:#f6ffed;border:1px solid #b7eb8f;border-radius:4px;font-size:12px;color:#389e0d"></div></div>'+renderTreeHtml(buildFileTree(sc.files));
     updateScopePickerVisibility();
     updatePreview();
   }else if(sc.status==="done")fb.innerHTML='<span style="color:#888">本次检索没有找到文件。</span>';
-}
-async function copyScanResults(){
-  const history=viewedScanHistoryId&&readScanHistory(),record=history&&history.find(x=>x.id===viewedScanHistoryId);
-  const scan=record?{status:"done",files:record.files}:curData.scan;
-  if(scan?.status!=="done"||!Array.isArray(scan.files)||!scan.files.length)return alert("当前没有可复制的检索结果。");
-  const text=scan.files.map(file=>file.name||String(file.path||"").split("||")[0]).filter(Boolean).join("\n");
-  if(!text)return alert("检索结果中没有可复制的文件路径。");
-  try{
-    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
-    else throw new Error("Clipboard API unavailable");
-  }catch(e){
-    const textarea=document.createElement("textarea");let copied=false;
-    textarea.value=text;textarea.style.position="fixed";textarea.style.opacity="0";
-    document.body.appendChild(textarea);
-    try{textarea.select();copied=document.execCommand("copy");}
-    catch(copyError){copied=false;}
-    finally{textarea.remove();}
-    if(!copied)return alert("复制失败，请检查浏览器剪贴板权限后重试。");
-  }
-  alert("已复制 "+scan.files.length+" 条文件路径。");
 }
 async function scanFiles(){
   const u=document.getElementById("url").value.trim(),c=document.getElementById("code").value.trim(),label=document.getElementById("scanLabel").value.trim().slice(0,80),fb=document.getElementById("fileBox");
