@@ -39,7 +39,7 @@ button:disabled{background:#91d5ff}
     <input id="ghUser" placeholder="GitHub 用户名 (如 ggcyd)">
     <input id="ghRepo" placeholder="数据仓库名 (如 pcl)">
     <input id="ghToken" type="password" placeholder="GitHub Token (需 Contents 读写、Actions 读写权限)">
-    <div style="font-size:12px;color:#666;margin:0 0 10px">当前数据文件在 <b>ggcyd/pcl</b> 根目录：用户名填 <b>ggcyd</b>，仓库名只填 <b>pcl</b>（不要填完整链接）。Fine-grained Token 需授权该仓库，并设置 Contents 读写、Actions 读写权限。</div>
+    <div style="font-size:12px;color:#666;margin:0 0 10px">即使网页托管在 KZ，数据和授权 Actions 仍在 <b>ggcyd/pcl</b>：用户名填 <b>ggcyd</b>，仓库名只填 <b>pcl</b>（不要填完整链接）。Fine-grained Token 需授权该仓库，并设置 Contents 读写、Actions 读写权限。</div>
     <button type="button" onclick="saveAuth()">解锁进入控制台</button>
   </div>
 </div>
@@ -223,7 +223,15 @@ async function saveEncryptedActionSecret(secretName,value){
   if(!saved.ok)throw new Error(apiErrorText("保存 Secret",saved.status));
 }
 function selectedWebdavSlot(){return document.getElementById("webdavSlot").value;}
+function clearWebdavSlotFields(){
+  document.getElementById("webdavUrl").value="";
+  document.getElementById("webdavVendor").value="nextcloud";
+  document.getElementById("webdavUser").value="";
+  document.getElementById("webdavPass").value="";
+  document.getElementById("webdavBearer").value="";
+}
 function loadWebdavSlotName(){
+  clearWebdavSlotFields();
   try{
     const names=JSON.parse(localStorage.getItem("ct_webdav_slot_names")||"{}");
     document.getElementById("webdavName").value=names[selectedWebdavSlot()]||"";
@@ -276,7 +284,7 @@ async function deleteWebdav(){
     localStorage.setItem("ct_webdav_slot_names",JSON.stringify(names));
     const dispatch=await ghApi("/dispatches",{method:"POST",body:JSON.stringify({event_type:"run-transfer"})});
     if(!dispatch.ok){webdavStatus("Secret 已删除；但刷新网盘列表失败（HTTP "+dispatch.status+"）。后台下次运行时会更新。",true);return;}
-    document.getElementById("webdavName").value="";document.getElementById("webdavPass").value="";document.getElementById("webdavBearer").value="";
+    document.getElementById("webdavName").value="";clearWebdavSlotFields();
     webdavStatus("已删除槽位 "+slot+"，云端正在刷新网盘列表。");
   }catch(e){webdavStatus(e instanceof Error?e.message:String(e),true);}
   finally{button.disabled=false;}
@@ -317,7 +325,7 @@ async function dispatchOAuthStep(step,pending,callbackUrl=""){
       oauthStatus("正在等待 GitHub Actions 完成云端授权（"+Math.floor((Date.now()-startedAt)/1000)+" 秒）……");
       lastStatus=Date.now();
     }
-    const runsResponse=await ghApi("/actions/workflows/auth.yml/runs?event=workflow_dispatch&branch=main&per_page=20");
+    const runsResponse=await ghApi("/actions/workflows/auth.yml/runs?per_page=100");
     if(!runsResponse.ok)throw new Error(apiErrorText("读取 OAuth 运行状态",runsResponse.status));
     const runs=(await runsResponse.json()).workflow_runs||[];
     run=runs.find(item=>[item.display_title,item.run_name].some(title=>typeof title==="string"&&title.includes(requestId)));
@@ -339,7 +347,7 @@ async function dispatchOAuthStep(step,pending,callbackUrl=""){
       }
       return {logs,runId:run.id,runUrl:run.html_url};
     }
-    if(!run&&Date.now()-startedAt>45000)throw new Error("找不到本次 OAuth 工作流。请确认 Actions 已启用，且 Token 有 Actions 读写权限。");
+    if(!run&&Date.now()-startedAt>45000)throw new Error("GitHub 已接受授权请求，但 45 秒内没有在 "+cfg.u+"/"+cfg.r+" 找到对应运行记录。请检查 Actions 页面是否出现本次“网盘授权”运行；网页托管仓库与运行授权的仓库可能不同，请确认运行记录出现在已配置仓库的 .github/workflows/auth.yml 中。若 API 返回 HTTP 403/404，再检查该仓库的 Actions 状态和 Token 权限。");
     await waitMs(2500);
   }
   throw new Error("等待 OAuth 工作流超时。请检查 Actions 队列后重试。");
